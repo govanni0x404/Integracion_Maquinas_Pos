@@ -294,6 +294,10 @@ MP_INTERVALO_CONSULTA = 2
 # una orden que no se pudo cancelar no deja el terminal bloqueado 16 minutos.
 # Corto a propósito: mientras la orden sigue abierta el terminal no acepta otra.
 MP_MARGEN_EXPIRACION = 10
+# Cancelar una orden que ya está en la pantalla del terminal (at_terminal) es
+# asíncrono: MP responde 202 y la orden pasa a "canceled" cuando el terminal la
+# suelta. Se consulta hasta estos segundos antes de darla por no cancelada.
+MP_ESPERA_CANCELACION = 15
 
 
 def _mp_aprobado(order_info):
@@ -412,17 +416,46 @@ def _mp_consultar_orden(order_id, access_token):
 
 def _mp_cancelar_orden(order_id, access_token):
     """Pide a MP cancelar la orden. Solo lo acepta mientras el cliente no haya
-    pagado. Returns: (orden, None) si MP la devolvió, o (None, motivo)."""
+    pagado. Con el header x-allow-cancelable-status también cancela una orden que
+    ya está en la pantalla del terminal (at_terminal; Point Smart con software
+    al día): ahí MP responde 202 y la cancelación termina después.
+    Returns: (orden, None) si MP aceptó el pedido, o (None, motivo)."""
+    headers = _mp_headers(access_token, f"cancel_{order_id}")
+    headers["x-allow-cancelable-status"] = "at_terminal"
     try:
-        code, body = _http_json("POST", f"{MP_API_URL}/{order_id}/cancel",
-                                headers=_mp_headers(access_token, f"cancel_{order_id}"), timeout=10)
+        code, body = _http_json("POST", f"{MP_API_URL}/{order_id}/cancel", headers=headers, timeout=10)
     except Exception as e:
         logger.warning("No se pudo cancelar la orden MP %s: %s", order_id, e)
         return None, _mp_describir_error(None, {"message": str(e)})
-    if code in (200, 201) and isinstance(body, dict):
-        return body, None
+    if code in (200, 201, 202):
+        return (body if isinstance(body, dict) else {}), None
     logger.warning("MP no canceló la orden %s: HTTP %s %s", order_id, code, body)
     return None, _mp_describir_error(code, body)
+
+
+def _mp_cancelar_y_confirmar(order_id, access_token, espera=None):
+    """
+    Pide cancelar la orden y consulta hasta que MP informe un estado final (la
+    cancelación de una orden at_terminal es asíncrona) o pase `espera` segundos.
+    Returns: (orden, error) — la orden es la última conocida (puede seguir abierta
+    si el cliente ya estaba pagando o el terminal no admite cancelar por API).
+    """
+    espera = MP_ESPERA_CANCELACION if espera is None else espera
+    info, error = _mp_cancelar_orden(order_id, access_token)
+    if (info or {}).get("status") in MP_ESTADOS_FINALES:
+        return info, None
+    limite = time.time() + espera
+    while True:
+        consulta, err = _mp_consultar_orden(order_id, access_token)
+        if consulta is not None:
+            info, error = consulta, None
+            if info.get("status") in MP_ESTADOS_FINALES:
+                return info, None
+        else:
+            error = err
+        if time.time() >= limite:
+            return info, error
+        time.sleep(MP_INTERVALO_CONSULTA)
 
 
 def _mp_resultado_final(order_info, order_id, ctx):
@@ -456,16 +489,10 @@ def _mp_cerrar_orden_pendiente(order_id, access_token, ctx, motivo):
     termina de confirmar el monitor de reconciliación.
     """
     mercadopago_log.info(f"✋ {motivo} — se pide a Mercado Pago cancelar la orden {order_id} ({ctx})...")
-    info, error = _mp_cancelar_orden(order_id, access_token)
-    if (info or {}).get("status") in MP_ESTADOS_FINALES:
-        mercadopago_log.info(f"🚫 Mercado Pago canceló la orden {order_id}.")
-    else:
-        mercadopago_log.info(
-            f"↪️ Mercado Pago no canceló la orden {order_id} ({error or 'sigue abierta'}): "
-            "el cliente puede estar pagando. Se consulta su estado..."
-        )
-        info, error = _mp_consultar_orden(order_id, access_token)
+    info, error = _mp_cancelar_y_confirmar(order_id, access_token)
     if info and info.get("status") in MP_ESTADOS_FINALES:
+        if info.get("status") == "canceled":
+            mercadopago_log.info(f"🚫 Mercado Pago canceló la orden {order_id}.")
         return _mp_resultado_final(info, order_id, ctx)
 
     estado = (info or {}).get("status") or error or "desconocido"
@@ -2665,7 +2692,8 @@ class APIServer:
         Llega una venta nueva a una caja que tiene otra sin terminar: la nueva
         REEMPLAZA a la anterior (la anterior se sigue consultando en segundo plano).
         - La anterior se cancela en la máquina cuando se puede (Getnet con el
-          Command 116, la orden de Mercado Pago) o se deja de esperar (Transbank
+          Command 116, la orden de Mercado Pago aunque ya esté en la pantalla del
+          terminal) o se deja de esperar (Transbank
           esperando el cable) y se espera a que suelte la caja.
         - No se toca si es muy reciente (GRACIA_REEMPLAZO_VENTA, por un doble clic)
           ni una de TUU dentro de su timeout: TUU no se puede cancelar por API y la
@@ -2736,8 +2764,16 @@ class APIServer:
             tipo = tx.get("tipo")
             if tipo in ("tuu", "mercadopago"):
                 # La solicitud/orden puede seguir viva en la máquina: abandonarla y crear
-                # otra podría cobrar dos veces. Se consulta su estado ahora mismo (si la
-                # cancelaron en la máquina, se libera sin esperar al monitor).
+                # otra podría cobrar dos veces. La orden de Mercado Pago se intenta
+                # cancelar primero (también si ya está en la pantalla del terminal);
+                # luego se consulta su estado ahora mismo (si la cancelaron en la
+                # máquina, se libera sin esperar al monitor). TUU no tiene cancelación
+                # por API: solo se consulta.
+                ya_cancelada = any(pendiente == t_id for t_id, _ in en_curso)  # se intentó arriba
+                if tipo == "mercadopago" and tx.get("ticket") and MP_ACCESS_TOKEN and not ya_cancelada:
+                    _log.info(f"✋ Se pide a Mercado Pago cancelar la orden anterior {tx['ticket']} (tx {pendiente}) "
+                              f"porque llegó una venta nueva a {caja}...")
+                    _mp_cancelar_y_confirmar(tx["ticket"], MP_ACCESS_TOKEN)
                 recon = self.reconciliar(tx)
                 nuevo = self.aplicar_reconciliacion(
                     tx, recon, resuelto_por=f"consulta al llegar una venta nueva ({RESUELTO_POR_MONITOR[tipo]})")
@@ -2748,8 +2784,9 @@ class APIServer:
                     return ocupada(pendiente, "La venta TUU anterior sigue pendiente en la máquina y no se puede "
                                               "cancelar por sistema: cancélela en la máquina (Modo Integración) "
                                               "y vuelva a enviar la venta")
-                return ocupada(pendiente, "El cliente todavía puede pagar la orden anterior en el terminal Mercado "
-                                          "Pago: cancélela en el terminal (o espere a que termine) y vuelva a enviar")
+                return ocupada(pendiente, "La orden anterior sigue abierta en el terminal Mercado Pago y no se pudo "
+                                          "cancelar (el cliente puede estar pagando): cancélela en el terminal "
+                                          "(o espere a que termine) y vuelva a enviar")
             tx_store.actualizar_estado(pendiente, "ABANDONADA", nota=NOTA_ABANDONADA)
             logger.warning("tx=%s pasa a ABANDONADA para liberar %s/%s", pendiente, id_sucursal, caja)
             _log.info(

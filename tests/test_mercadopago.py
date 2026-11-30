@@ -25,8 +25,9 @@ class FakeMP:
     cancel_status: código HTTP con el que responde POST /{id}/cancel.
     """
 
-    def __init__(self, estados, post_status=201, post=None, cancel_status=200):
+    def __init__(self, estados, post_status=201, post=None, cancel_status=200, al_cancelar=None):
         self.estados = list(estados)
+        self.al_cancelar = al_cancelar  # estados del GET después de un 202 al cancelar
         self.post = list(post) if post is not None else [post_status]
         self.cancel_status = cancel_status
         self.requests = []
@@ -34,6 +35,10 @@ class FakeMP:
     def __call__(self, method, url, headers=None, payload=None, timeout=15):
         self.requests.append({"method": method, "url": url, "headers": headers, "payload": payload})
         if method == "POST" and url.endswith("/cancel"):
+            if self.cancel_status == 202:
+                if self.al_cancelar is not None:
+                    self.estados = list(self.al_cancelar)
+                return 202, {"id": "ORD_TEST", "status": "at_terminal"}
             if self.cancel_status != 200:
                 return self.cancel_status, {"errors": [{"code": "cannot_cancel_order"}]}
             return 200, {"id": "ORD_TEST", "status": "canceled", "status_detail": "canceled"}
@@ -182,6 +187,7 @@ def test_timeout_cancela_la_orden_en_mp(client, monkeypatch, reloj_rapido):
     cancel = fake.llamadas("/ORD_TEST/cancel")
     assert len(cancel) == 1 and cancel[0]["method"] == "POST"
     assert cancel[0]["headers"]["X-Idempotency-Key"]
+    assert cancel[0]["headers"]["x-allow-cancelable-status"] == "at_terminal"
     assert tx_store.obtener("venta-to")["estado"] == "RECHAZADO"
 
 
@@ -442,3 +448,44 @@ def test_orden_expira_poco_despues_del_timeout(monkeypatch):
     monkeypatch.setattr(api_server, "_http_json", fake_http)
     api_server.process_mercadopago("NEWLAND_N950__TEST", "TOKEN", 1000, timeout=90)
     assert enviados[0]["expiration_time"] == "PT100S"
+
+
+# ── Cancelar órdenes que ya están en la pantalla del terminal ─
+
+def test_cancelar_orden_at_terminal_es_asincrono(client, monkeypatch, reloj_rapido):
+    """MP responde 202 y la orden pasa a canceled después: se espera a que lo confirme."""
+    fake = _mp(monkeypatch, FakeMP([("at_terminal", None)], cancel_status=202,
+                                   al_cancelar=[("at_terminal", None), ("canceled", "canceled_by_api")]))
+    body = client.post("/pago", json={**PAGO, "tx_id": "venta-202"}, headers=AUTH).get_json()
+    assert body["status"] == "canceled"
+    assert body["estado"] == "RECHAZADO"
+    assert len(fake.llamadas("/ORD_TEST/cancel")) == 1
+    assert tx_store.obtener("venta-202")["estado"] == "RECHAZADO"
+
+
+def test_venta_nueva_cancela_la_orden_anterior_sin_confirmar(client, monkeypatch, reloj_rapido):
+    """Una orden INDETERMINADA (el terminal no la soltó a tiempo) se cancela al llegar otra venta."""
+    fake = _mp(monkeypatch, FakeMP([("at_terminal", None)], cancel_status=409))
+    client.post("/pago", json={**PAGO, "tx_id": "venta-vieja"}, headers=AUTH)
+    assert tx_store.obtener("venta-vieja")["estado"] == "INDETERMINADA"
+
+    # Ahora el terminal sí acepta cancelar (202, se confirma después): la venta nueva
+    # cancela la orden anterior, la caja queda libre y la nueva se envía
+    fake.cancel_status = 202
+    fake.al_cancelar = [("canceled", "canceled_by_api")]
+    antes = len(fake.llamadas("/ORD_TEST/cancel"))
+    r = client.post("/pago", json={**PAGO, "tx_id": "venta-nueva"}, headers=AUTH)
+    assert r.status_code != 429
+    assert len(fake.llamadas("/ORD_TEST/cancel")) == antes + 1
+    assert tx_store.obtener("venta-vieja")["estado"] == "RECHAZADO"
+    assert tx_store.obtener("venta-nueva") is not None
+
+
+def test_venta_nueva_bloquea_si_la_orden_anterior_no_se_puede_cancelar(client, monkeypatch, reloj_rapido):
+    fake = _mp(monkeypatch, FakeMP([("at_terminal", None)], cancel_status=409))
+    client.post("/pago", json={**PAGO, "tx_id": "venta-vieja2"}, headers=AUTH)
+    antes = len(fake.llamadas("/ORD_TEST/cancel"))
+    r = client.post("/pago", json=PAGO, headers=AUTH)
+    assert r.status_code == 429
+    assert len(fake.llamadas("/ORD_TEST/cancel")) == antes + 1
+    assert tx_store.obtener("venta-vieja2")["estado"] == "INDETERMINADA"
