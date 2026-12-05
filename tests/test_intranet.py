@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import json
+import ssl
 import urllib.error
 import urllib.parse
 
@@ -34,7 +35,8 @@ class _Resp:
 
 
 def fake_urlopen(monkeypatch, status=200, body=None, error=None, enviados=None):
-    def _open(req, timeout=None):
+    def _open(req, timeout=None, context=None):
+        assert context is not None and context.verify_mode == ssl.CERT_REQUIRED  # nunca sin verificar
         if enviados is not None:
             enviados.append(dict(urllib.parse.parse_qsl(req.data.decode())))
         if error:
@@ -91,6 +93,24 @@ def test_sin_red(monkeypatch):
     fake_urlopen(monkeypatch, error=urllib.error.URLError("dns"))
     r = intranet.consultar_conexiones(URL, 17, KEY, 1)
     assert r["estado"] == intranet.NO_DISPONIBLE and r["sin_respuesta"]
+
+
+def test_certificado_no_confiable(monkeypatch):
+    error = urllib.error.URLError(ssl.SSLCertVerificationError(
+        1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate"))
+    fake_urlopen(monkeypatch, error=error)
+    r = intranet.consultar_conexiones(URL, 17, KEY, 1)
+    assert r["estado"] == intranet.NO_DISPONIBLE and r["sin_respuesta"]
+    assert "certificado" in r["mensaje"]
+
+
+def test_contexto_ssl_incluye_las_raices_de_certifi():
+    import certifi
+    from core.http_util import contexto_ssl
+    ctx = contexto_ssl()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    assert ctx.cert_store_stats()["x509_ca"] >= 100
+    assert "ISRG Root X1" in open(certifi.where(), encoding="utf-8").read()
 
 
 def test_respaldo_guarda_solo_hash(tmp_path):

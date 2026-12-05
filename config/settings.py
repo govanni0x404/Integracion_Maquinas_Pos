@@ -19,6 +19,10 @@ API_AUTH_PASS_HASH = "pbkdf2_sha256$200000$b5fada2c559914f4d7b835f3673e6039$fcbf
 INTRANET_CONEXIONES_URL = "https://datamaule.cl/miIntranet/index.php/api/Conexiones"
 INTRANET_ID_SOFTWARE = 22  # API PAGO ELECTRONICO (id del software en la intranet)
 
+# Clave fija del panel para cuando LOGIN_INTRANET=false en el .env (cajas sin
+# intranet). Igual que la de la API: solo su hash, fija en el código.
+PANEL_PASS_HASH = "pbkdf2_sha256$200000$d9781d3a9f9152a24763165378af4151$b2010bde2533a676abddd7c02696f43c9bb10455cd59dca3f66a915c1539c69e"
+
 # Claves que NUNCA se leen del .env — siempre hardcodeadas en el código
 _ENV_PROTECTED_KEYS = {"API_AUTH_USER", "API_AUTH_PASS", "API_AUTH_PASS_HASH", "PANEL_PASS_HASH",
                        "INTRANET_CONEXIONES_URL", "INTRANET_ID_SOFTWARE"}
@@ -93,6 +97,7 @@ def _find_and_load_dotenv():
                     "HTTP_PORT=5005",
                     "BIND_HOST=127.0.0.1",
                     "ID_SUCURSAL=",
+                    "LOGIN_INTRANET=true",
                     "NOMBRE_CAJA=",
                     "TRANSBANK_TERMINAL_ID=",
                     "GETNET_TERMINAL_ID=",
@@ -158,7 +163,7 @@ APP_NAME = os.environ.get("APP_NAME", " ApiPagoElectronico")
 
 # Versión de la aplicación (se muestra en la esquina inferior del panel). Subirla en cada
 # entrega y mantenerla igual a MyAppVersion de instaladorInno_windows.iss.
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.3"
 
 
 
@@ -233,6 +238,9 @@ ESCUCHA_SOLO_LOCAL = BIND_HOST in ("127.0.0.1", "localhost", "::1")
 # Endpoints de agentes remotos (/register_agent, /poll, /result, /debug/queues).
 # Con el worker local no se necesitan, y /result permite marcar como aprobada
 # cualquier venta en curso: deshabilitados salvo que se activen explícitamente.
+# Ingreso al panel: true = con la ApiKey validada en la intranet; false = con la
+# clave fija del panel (PANEL_PASS_HASH). El login lo vuelve a leer del .env.
+LOGIN_INTRANET = os.environ.get("LOGIN_INTRANET", "true").strip().lower() != "false"
 AGENTES_REMOTOS = os.environ.get("AGENTES_REMOTOS", "false").lower() == "true"
 
 # Identificación

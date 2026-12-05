@@ -30,6 +30,7 @@ from config.settings import (
     HTTP_PORT,
     BIND_HOST,
     AGENTES_REMOTOS,
+    LOGIN_INTRANET,
     USAR_POS_FISICO,
     USAR_GETNET,
     GETNET_MAX_ESPERA,
@@ -39,7 +40,7 @@ from config.settings import (
     TUU_DISPOSITIVOS,
     ALLOW_TUU_KEY_IN_REQUEST,
 )
-from server.auth import require_basic_auth, check_basic_auth_header, check_local_panel_request
+from server.auth import require_basic_auth, check_basic_auth_header, check_local_panel_request, clave_panel_valida
 from server.auth import freno_apikey_panel
 from core import intranet
 from server.panel_html import PANEL_HTML, LOGIN_HTML
@@ -159,23 +160,46 @@ def _id_sucursal_configurada():
     return _a_sucursal(ID_SUCURSAL)
 
 
-def _id_sucursal_del_env():
-    """ID_SUCURSAL que dice el .env AHORA (puede haberse editado a mano después
-    de arrancar). Sin .env se usa el valor con el que arrancó el servicio."""
+_SIN_ENV = object()
+
+
+def _valor_del_env(clave):
+    """Valor que dice el .env AHORA para `clave` (puede haberse editado a mano
+    después de arrancar). None si el .env no la tiene; _SIN_ENV si no hay .env
+    o no se pudo leer (ahí se usa el valor con el que arrancó el servicio)."""
     ruta = _env_en_uso()
     if not ruta:
-        return _id_sucursal_configurada()
+        return _SIN_ENV
     try:
         for linea in ruta.read_text(encoding="utf-8").splitlines():
             linea = linea.strip()
             if linea and not linea.startswith("#") and "=" in linea:
                 k, _, v = linea.partition("=")
-                if k.strip() == "ID_SUCURSAL":
-                    return _a_sucursal(v.strip().strip('"').strip("'"))
+                if k.strip() == clave:
+                    return v.strip().strip('"').strip("'")
     except Exception as e:
-        logger.warning("No se pudo leer ID_SUCURSAL del .env: %s", e)
+        logger.warning("No se pudo leer %s del .env: %s", clave, e)
+        return _SIN_ENV
+    return None
+
+
+def _id_sucursal_del_env():
+    """ID_SUCURSAL que dice el .env AHORA. Sin .env se usa el valor con el que
+    arrancó el servicio."""
+    valor = _valor_del_env("ID_SUCURSAL")
+    if valor is _SIN_ENV:
         return _id_sucursal_configurada()
-    return 0
+    return _a_sucursal(valor)
+
+
+def _login_intranet_del_env():
+    """LOGIN_INTRANET del .env AHORA: True = se entra al panel con la ApiKey
+    validada en la intranet; False = con la clave fija del panel. Si falta o no
+    se entiende, True (lo más seguro)."""
+    valor = _valor_del_env("LOGIN_INTRANET")
+    if valor is _SIN_ENV:
+        return LOGIN_INTRANET
+    return str(valor or "true").strip().lower() != "false"
 
 
 def _guardar_id_sucursal_en_env(id_sucursal):
@@ -1047,7 +1071,21 @@ class APIServer:
         def panel_login():
             data = request.get_json(force=True, silent=True)
             data = data if isinstance(data, dict) else {}
+            if not _login_intranet_del_env():
+                return _login_con_clave(str(data.get("password") or ""))
             return _login_con_apikey(str(data.get("apikey") or "").strip())
+
+        def _login_con_clave(clave):
+            """LOGIN_INTRANET=false: se entra con la clave fija del panel, sin
+            consultar la intranet. La sucursal se escribe a mano en el .env."""
+            if not clave:
+                return jsonify({"ok": False, "error": "Ingrese la clave"}), 400
+            if not clave_panel_valida(clave):
+                logger.warning("[PANEL] Clave del panel incorrecta (LOGIN_INTRANET=false)")
+                return jsonify({"ok": False, "error": "Clave incorrecta"}), 401
+            _abrir_sesion_panel("clave")
+            logger.info("[PANEL] Ingreso al panel con la clave fija (LOGIN_INTRANET=false)")
+            return jsonify({"ok": True})
 
         def _login_con_apikey(api_key):
             """Valida la ApiKey del cliente contra la intranet (api/Conexiones).
@@ -1188,7 +1226,8 @@ class APIServer:
             )
             if not session.get("panel_ok"):
                 return render_template_string(LOGIN_HTML, app_name=APP_NAME, app_version=APP_VERSION, nombre_caja=NOMBRE_CAJA,
-                                              id_sucursal=_id_sucursal_del_env())
+                                              id_sucursal=_id_sucursal_del_env(),
+                                              login_intranet=_login_intranet_del_env())
 
             # Buscar .env — en --onefile el .env está junto al .exe
             env_path = str(_env_en_uso() or "") or None
@@ -1226,6 +1265,7 @@ class APIServer:
             env_vars_ui.setdefault("USAR_POS_FISICO", "false")
             env_vars_ui.setdefault("USAR_GETNET", "true")
             env_vars_ui.setdefault("USAR_MP", "true")
+            env_vars_ui.setdefault("LOGIN_INTRANET", "true")
             is_windows = platform.system() == "Windows"
 
             autostart_enabled = False

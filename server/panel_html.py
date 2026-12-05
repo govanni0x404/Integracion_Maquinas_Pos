@@ -386,6 +386,7 @@ PANEL_HTML = """<!DOCTYPE html>
   'TIMEOUT_SERVER': 'Timeout general (segundos) del servidor HTTP, usado como default en Mercado Pago y otras operaciones. También se puede pisar por request.',
   'ALLOWED_ORIGINS': 'Dominios web permitidos para llamar a esta API desde el navegador (CORS). Vacío = se permite cualquier origen ("*"), o sea que cualquier página abierta en esta PC podría intentar cobrar. Ej: https://mitienda.cl,https://otra.cl',
   'BIND_HOST': '127.0.0.1 = la API solo acepta llamadas desde esta misma PC (lo recomendado si el sistema web corre en el navegador de la caja). 0.0.0.0 = acepta llamadas de toda la red (solo si otro equipo llama a esta caja). Requiere reiniciar.',
+  'LOGIN_INTRANET': 'true = se entra a este panel con la ApiKey del cliente validada en la intranet Datamaule. false = se entra con la clave fija del panel, sin intranet (escriba el ID_SUCURSAL a mano). Se aplica en el próximo ingreso.',
   'AGENTES_REMOTOS': 'Habilita /register_agent, /poll, /result y /debug/queues (agentes remotos). Con false quedan deshabilitados y cualquier intento de uso queda registrado en el log técnico.',
   'LOG_RETENCION_DIAS': 'Días que se guardan los logs diarios antes de borrarlos. 0 = no borrar nunca.',
   'USAR_MP': 'Poné true si esta caja cobra con Mercado Pago (terminales Point). Con false, /pago type mercadopago se rechaza.',
@@ -441,7 +442,7 @@ PANEL_HTML = """<!DOCTYPE html>
 
 {% set mp_on = (env_vars.get('USAR_MP', 'true') | lower) == 'true' %}
 {% set tuu_on = (env_vars.get('USAR_TUU', 'false') | lower) == 'true' %}
-{% set known = ['HTTP_PORT','ID_SUCURSAL','NOMBRE_CAJA','TERMINAL_ID','TRANSBANK_TERMINAL_ID','GETNET_TERMINAL_ID','USAR_POS_FISICO','PUERTOS_COM','TRANSBANK_MAX_ESPERA','USAR_GETNET','GETNET_PORT','GETNET_MAX_ESPERA','MAX_TRANSACTION_TIME','TIMEOUT_SERVER','ALLOWED_ORIGINS','API_AUTH_USER','API_AUTH_PASS','USAR_MP','ALLOWED_MP','MP_API_URL','MP_ACCESS_TOKEN','MP_TERMINAL_ID','ALLOW_MP_TOKEN_IN_REQUEST','USAR_TUU','TUU_API_URL','TUU_API_KEY','TUU_DEVICES','ALLOW_TUU_KEY_IN_REQUEST','BIND_HOST','AGENTES_REMOTOS','LOG_RETENCION_DIAS'] %}
+{% set known = ['HTTP_PORT','ID_SUCURSAL','NOMBRE_CAJA','TERMINAL_ID','TRANSBANK_TERMINAL_ID','GETNET_TERMINAL_ID','USAR_POS_FISICO','PUERTOS_COM','TRANSBANK_MAX_ESPERA','USAR_GETNET','GETNET_PORT','GETNET_MAX_ESPERA','MAX_TRANSACTION_TIME','TIMEOUT_SERVER','ALLOWED_ORIGINS','API_AUTH_USER','API_AUTH_PASS','USAR_MP','ALLOWED_MP','MP_API_URL','MP_ACCESS_TOKEN','MP_TERMINAL_ID','ALLOW_MP_TOKEN_IN_REQUEST','USAR_TUU','TUU_API_URL','TUU_API_KEY','TUU_DEVICES','ALLOW_TUU_KEY_IN_REQUEST','BIND_HOST','AGENTES_REMOTOS','LOGIN_INTRANET','LOG_RETENCION_DIAS'] %}
 {% set extras = namespace(n=0) %}
 {% for key in env_vars %}{% if key not in known %}{% set extras.n = extras.n + 1 %}{% endif %}{% endfor %}
 
@@ -617,6 +618,7 @@ PANEL_HTML = """<!DOCTYPE html>
           {% if 'TIMEOUT_SERVER' in env_vars %}{{ field('TIMEOUT_SERVER', 'Timeout del servidor (s)', env_vars['TIMEOUT_SERVER'], hints['TIMEOUT_SERVER']) }}{% endif %}
           {{ field('ALLOWED_ORIGINS', 'Orígenes web permitidos (CORS)', env_vars.get('ALLOWED_ORIGINS', ''), hints['ALLOWED_ORIGINS'],
                    placeholder='⚠️ vacío = cualquier página web puede llamar a la API', wide=true) }}
+          {{ toggle('LOGIN_INTRANET', 'Ingreso con ApiKey de la intranet', env_vars.get('LOGIN_INTRANET', 'true'), hints['LOGIN_INTRANET']) }}
           {{ toggle('AGENTES_REMOTOS', 'Agentes remotos', env_vars.get('AGENTES_REMOTOS', 'false'), hints['AGENTES_REMOTOS']) }}
           {{ field('LOG_RETENCION_DIAS', 'Retención de logs (días)', env_vars.get('LOG_RETENCION_DIAS', '60'), hints['LOG_RETENCION_DIAS']) }}
         </div>
@@ -1683,25 +1685,29 @@ LOGIN_HTML = """<!DOCTYPE html>
     <h3>Bienvenido</h3>
     <p class="who">Panel de configuración{% if nombre_caja %} · Caja <b>{{ nombre_caja }}</b>{% endif %}</p>
 
-    {% if not id_sucursal %}
+    {% if login_intranet and not id_sucursal %}
     <div class="first">
       <strong>Primera configuración</strong>
       Esta caja aún no tiene sucursal asignada. Ingrese la ApiKey del cliente: la sucursal se
       toma de la intranet y queda guardada en esta caja.
     </div>
     {% endif %}
-    <label class="lbl" for="password">ApiKey del cliente</label>
+    <label class="lbl" for="password">{{ 'ApiKey del cliente' if login_intranet else 'Clave del panel' }}</label>
     <div class="field">
       <span class="ico" aria-hidden="true">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M14.5 8.5l2 2"/></svg>
       </span>
-      <input type="password" id="password" placeholder="Ingrese la ApiKey"
+      <input type="password" id="password" placeholder="{{ 'Ingrese la ApiKey' if login_intranet else 'Ingrese la clave' }}"
              autocomplete="off" spellcheck="false" autofocus required>
       <button type="button" class="eye" id="eye" title="Mostrar / ocultar">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
       </button>
     </div>
+    {% if login_intranet %}
     <p class="hint">La ApiKey de la conexión «API PAGO ELECTRONICO»{% if id_sucursal %} de la sucursal {{ id_sucursal }}{% endif %} en la intranet.</p>
+    {% else %}
+    <p class="hint">Ingreso sin intranet (LOGIN_INTRANET=false en el .env).</p>
+    {% endif %}
 
     <button type="submit" class="btn" id="btn">
       <span id="btnTxt">Ingresar</span>
@@ -1711,7 +1717,7 @@ LOGIN_HTML = """<!DOCTYPE html>
 
     <div class="secure">
       <svg width="18" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/></svg>
-      <span>Acceso seguro: la ApiKey se valida con la intranet Datamaule. Solo disponible desde este equipo.</span>
+      <span>{% if login_intranet %}Acceso seguro: la ApiKey se valida con la intranet Datamaule.{% else %}Acceso con la clave del panel.{% endif %} Solo disponible desde este equipo.</span>
     </div>
     <div class="brands" aria-label="Máquinas compatibles">
       <span><i style="background:var(--tb)"></i>Transbank</span>
@@ -1724,6 +1730,7 @@ LOGIN_HTML = """<!DOCTYPE html>
 
 <script>
 const inp = document.getElementById('password');
+const LOGIN_INTRANET = {{ 'true' if login_intranet else 'false' }};
 document.getElementById('eye').addEventListener('click', () => {
   inp.type = inp.type === 'password' ? 'text' : 'password';
   inp.focus();
@@ -1733,11 +1740,11 @@ document.getElementById('loginForm').addEventListener('submit', async e => {
   const btn = document.getElementById('btn'), txt = document.getElementById('btnTxt'), err = document.getElementById('err');
   const valor = inp.value;
   btn.disabled = true; err.textContent = '';
-  txt.textContent = 'Validando con la intranet…';
+  txt.textContent = LOGIN_INTRANET ? 'Validando con la intranet…' : 'Validando…';
   try {
     const r = await fetch('/panel/login', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ apikey: valor.trim() })
+      body: JSON.stringify(LOGIN_INTRANET ? { apikey: valor.trim() } : { password: valor })
     });
     const j = await r.json().catch(() => ({}));
     if (j.ok && j.reinicio) {

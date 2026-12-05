@@ -171,6 +171,8 @@ echo.
     --collect-submodules pos ^
     --collect-submodules ui ^
     --collect-submodules config ^
+    --hidden-import certifi ^
+    --collect-data certifi ^
     --hidden-import serial ^
     --hidden-import serial.tools ^
     --hidden-import serial.tools.list_ports ^

@@ -8,6 +8,7 @@ pyserial==3.5
 python-dotenv==1.2.2
 transbank-pos-sdk==1.0.1
 pystray==0.19.5
+certifi==2026.11.20
 
 
 # 1. Crear el entorno virtual

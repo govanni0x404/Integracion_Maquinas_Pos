@@ -171,6 +171,40 @@ def test_la_clave_de_soporte_ya_no_existe(client_sin_sesion):
     assert client_sin_sesion.get("/panel/pendientes").status_code == 401
 
 
+@pytest.fixture
+def env_sin_intranet(monkeypatch, tmp_path):
+    """.env con LOGIN_INTRANET=false: el panel se abre con la clave fija."""
+    from server import api_server
+    env = tmp_path / ".env"
+    env.write_text("ID_SUCURSAL=1\nNOMBRE_CAJA=CAJA_TEST\nLOGIN_INTRANET=false\n", encoding="utf-8")
+    monkeypatch.setattr(api_server, "_env_en_uso", lambda: env)
+    return env
+
+
+def test_login_intranet_false_pide_la_clave(client_sin_sesion, env_sin_intranet):
+    html = client_sin_sesion.get("/panel").get_data(as_text=True)
+    assert ">Clave del panel</label>" in html and "ApiKey del cliente" not in html
+
+
+def test_login_intranet_false_entra_con_la_clave_fija(client_sin_sesion, env_sin_intranet, monkeypatch):
+    from core import intranet
+    monkeypatch.setattr(intranet, "consultar_conexiones",
+                        lambda *a, **k: pytest.fail("con LOGIN_INTRANET=false no se consulta la intranet"))
+    c = client_sin_sesion
+    assert c.post("/panel/login", json={"password": "123datamaule2019"}).status_code == 401
+    assert c.post("/panel/login", json={"apikey": "KEY-PANEL-TEST"}).status_code == 400
+    assert c.get("/panel/pendientes").status_code == 401
+    assert c.post("/panel/login", json={"password": "123datamaule2019.,#-"}).get_json()["ok"] is True
+    assert c.get("/panel/pendientes").status_code == 200
+
+
+def test_login_intranet_true_no_acepta_la_clave_fija(client_sin_sesion, env_sin_intranet, apikey_panel):
+    env_sin_intranet.write_text("ID_SUCURSAL=1\nLOGIN_INTRANET=true\n", encoding="utf-8")
+    c = client_sin_sesion
+    assert c.post("/panel/login", json={"password": "123datamaule2019.,#-"}).status_code == 400
+    assert c.post("/panel/login", json={"apikey": apikey_panel}).get_json()["ok"] is True
+
+
 def test_campo_id_sucursal_siempre_visible(client, monkeypatch, tmp_path):
     # .env sin la línea ID_SUCURSAL: el panel igual debe mostrar el campo para asignarla
     from server import api_server

@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 
 from core.logging_config import logger as _log
+from core.http_util import contexto_ssl, es_error_certificado
 
 # Estados (mismos nombres que la versión PHP)
 VALIDA = "valida"
@@ -77,7 +78,7 @@ def consultar_conexiones(url: str, id_software: int, api_key: str, id_sucursal: 
     req = urllib.request.Request(url.strip(), data=cuerpo, method="POST",
                                  headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=contexto_ssl()) as resp:
             status, raw = resp.getcode(), resp.read()
     except urllib.error.HTTPError as e:
         status = int(getattr(e, "code", 0) or 0)
@@ -86,6 +87,10 @@ def consultar_conexiones(url: str, id_software: int, api_key: str, id_sucursal: 
         except Exception:
             raw = b""
     except Exception as e:
+        if es_error_certificado(e):
+            _log.warning("[PANEL] Certificado HTTPS de la intranet no confiable: %s", e)
+            return _resultado(NO_DISPONIBLE, "No se pudo verificar el certificado de seguridad de la intranet "
+                                             "(revise la fecha y hora del equipo).", sin_respuesta=True)
         return _resultado(NO_DISPONIBLE, f"Sin conexión con la intranet: {getattr(e, 'reason', e)}",
                           sin_respuesta=True)
 
