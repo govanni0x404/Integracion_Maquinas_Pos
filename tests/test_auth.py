@@ -89,9 +89,18 @@ def test_status_publico(client):
 
 
 def test_options_no_requiere_auth(client):
-    r = client.options("/pago", headers={"Origin": "http://app.test", "Access-Control-Request-Method": "POST"})
+    origin = "https://datamaule.cl"
+    r = client.options("/pago", headers={
+        "Origin": origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type,x-api-key",
+    })
     assert r.status_code == 200
-    assert r.headers.get("Access-Control-Allow-Origin")
+    assert r.headers["Access-Control-Allow-Origin"] == origin
+    assert "POST" in r.headers["Access-Control-Allow-Methods"].split(", ")
+    assert set(r.headers["Access-Control-Allow-Headers"].lower().split(", ")) == {
+        "authorization", "content-type", "x-api-key",
+    }
 
 
 # ── Fuerza bruta ──────────────────────────────────────────────

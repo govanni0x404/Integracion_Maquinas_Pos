@@ -705,7 +705,7 @@ class APIServer:
         CORS(
             self.app,
             resources={r"^/(?!panel(/|$)).*": {"origins": cors_origins}},
-            allow_headers=["Content-Type", "Authorization", "X-Pos-Token"],
+            allow_headers=["Content-Type", "Authorization", "X-Pos-Token", "X-Api-Key"],
             methods=["GET", "POST", "OPTIONS"],
             supports_credentials=False,
         )
