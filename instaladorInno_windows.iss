@@ -3,10 +3,12 @@
 ; Compilar este .iss desde la raíz del proyecto DESPUÉS de correr compilar_windows.bat.
 
 #define MyAppName "ApiPagoElectronico"
-#define MyAppVersion "1.1.4"
+#define MyAppVersion "1.1.5"
 #define MyAppExeName "ApiPagoElectronico.exe"
-; Mismo nombre de valor que usa el panel (/panel/autostart) en HKCU\...\Run: APP_NAME de config/settings.py
-#define AutostartValueName " ApiPagoElectronico"
+; Mismo nombre de valor que usa el panel (/panel/autostart) en HKCU\...\Run: VALUE_NAME de core/autostart.py.
+; SIN espacio delante: con " ApiPagoElectronico" (versiones <= 1.1.4) Windows no lo ejecutaba.
+#define AutostartValueName "ApiPagoElectronico"
+#define AutostartLegacyName " ApiPagoElectronico"
 
 [Setup]
 AppId={{A1E1C9A1-7B02-4E38-9D5A-1E8F3A2E0B11}
@@ -47,6 +49,9 @@ Name: "{group}\Panel {#MyAppName}"; Filename: "http://localhost:5005/panel"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+; Borra la entrada vieja (con espacio) que dejaron las versiones <= 1.1.4.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#AutostartLegacyName}"; \
+  Flags: deletevalue uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AutostartValueName}"; \
   ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 

@@ -1272,10 +1272,8 @@ class APIServer:
             if is_windows:
                 try:
                     import winreg
-                    run_key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key_path, 0, winreg.KEY_READ) as k:
-                        winreg.QueryValueEx(k, APP_NAME)
-                        autostart_enabled = True
+                    from core import autostart
+                    autostart_enabled = autostart.esta_habilitado(winreg)
                 except Exception:
                     autostart_enabled = False
 
@@ -1623,18 +1621,11 @@ class APIServer:
                     return f"\"{str(pyw)}\" \"{str(main)}\""
                 return None
 
-            run_key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-            value_name = APP_NAME
-
             try:
                 import winreg
+                from core import autostart
                 if request.method == "GET":
-                    try:
-                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key_path, 0, winreg.KEY_READ) as k:
-                            winreg.QueryValueEx(k, value_name)
-                            return jsonify({"ok": True, "supported": True, "enabled": True})
-                    except Exception:
-                        return jsonify({"ok": True, "supported": True, "enabled": False})
+                    return jsonify({"ok": True, "supported": True, "enabled": autostart.esta_habilitado(winreg)})
 
                 data = request.get_json(force=True, silent=True) or {}
                 enabled = bool(data.get("enabled"))
@@ -1643,15 +1634,10 @@ class APIServer:
                     cmd = _get_command()
                     if not cmd:
                         return jsonify({"ok": False, "error": "No se pudo determinar el comando de inicio automático"}), 400
-                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key_path, 0, winreg.KEY_SET_VALUE) as k:
-                        winreg.SetValueEx(k, value_name, 0, winreg.REG_SZ, cmd)
+                    autostart.habilitar(winreg, cmd)
                     return jsonify({"ok": True, "supported": True, "enabled": True})
 
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key_path, 0, winreg.KEY_SET_VALUE) as k:
-                    try:
-                        winreg.DeleteValue(k, value_name)
-                    except FileNotFoundError:
-                        pass
+                autostart.deshabilitar(winreg)
                 return jsonify({"ok": True, "supported": True, "enabled": False})
             except Exception as e:
                 logger.error("Error configurando autostart: %s", e)

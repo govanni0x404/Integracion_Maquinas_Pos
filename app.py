@@ -5,6 +5,7 @@ import webbrowser
 from core.logging_config import logger
 from core.singleton import tomar_instancia_unica, cleanup_lock
 from core.firewall import open_firewall_port, close_firewall_port
+from core.autostart import migrar_al_iniciar as migrar_autostart
 from pos.pos_module import POSModule
 from server.api_server import APIServer
 from pos.getnet_module import GetnetModule
@@ -97,6 +98,10 @@ def main():
             pass
         return
     _notify_windows(APP_NAME, "Servicio iniciando…")
+
+    # Inicio con Windows: las versiones <= 1.1.4 guardaban la entrada con un
+    # espacio delante del nombre y Windows no la ejecutaba. Se corrige sola.
+    migrar_autostart()
 
     # Firewall: escuchando solo en localhost no hace falta abrir nada (y se
     # borran reglas que hayan quedado de versiones anteriores).
